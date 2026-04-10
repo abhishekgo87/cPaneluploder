@@ -13,6 +13,10 @@ app.use(express.json());
 
 const upload = multer({ dest: 'temp_uploads/' });
 
+// ── Mount new dual-protocol hosting controller ──
+const hostingController = require('./controllers/hostingController');
+app.use('/api/hosting', hostingController);
+
 // Helper: ensure path stays inside detected basePath
 function safePath(requestedPath, basePath) {
     const defaultBase = basePath || '/home/u608833076/domains/theclubfarm.in/public_html/uploads';
@@ -266,6 +270,39 @@ app.post('/api/delete-folder', async (req, res) => {
     }
 });
 
-app.listen(port, () => {
+// ── Start server with auto port-conflict recovery ──
+const server = app.listen(port, () => {
     console.log(`SFTP Server running at http://localhost:${port}`);
+});
+
+server.on('error', (err) => {
+    if (err.code === 'EADDRINUSE') {
+        console.log(`⚠ Port ${port} is busy. Killing old process...`);
+        const { execSync } = require('child_process');
+        try {
+            // Find and kill the process using port 3000
+            const result = execSync(
+                `netstat -ano | findstr :${port} | findstr LISTENING`,
+                { encoding: 'utf-8' }
+            );
+            const lines = result.trim().split('\n');
+            const pids = [...new Set(lines.map(l => l.trim().split(/\s+/).pop()))];
+            for (const pid of pids) {
+                try { execSync(`taskkill /F /PID ${pid}`, { stdio: 'ignore' }); } catch (_) {}
+            }
+            console.log(`✓ Old process killed. Restarting on port ${port}...`);
+            // Retry after a short delay
+            setTimeout(() => {
+                app.listen(port, () => {
+                    console.log(`SFTP Server running at http://localhost:${port}`);
+                });
+            }, 1000);
+        } catch (_) {
+            console.error(`✕ Could not free port ${port}. Please close other terminals and retry.`);
+            process.exit(1);
+        }
+    } else {
+        console.error('Server error:', err);
+        process.exit(1);
+    }
 });
